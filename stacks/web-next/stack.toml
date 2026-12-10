@@ -160,8 +160,8 @@ protected_paths = ["open-next.config.ts"]
 [[options]]
 id = "postgres"
 title = "データベース（PostgreSQL・Prisma）"
-summary = "Docker の PostgreSQL と Prisma 7。テストは使い捨ての DB を毎回まっさらにして使う"
-requires = ["docker"]
+summary = "コンテナ（podman か Docker）の PostgreSQL と Prisma 7。テストは使い捨ての DB を毎回まっさらにして使う"
+requires = ["containers"]   # podman か Docker（作るときに見つかった方を使う）
 ports = ["db_port"]
 
 [[options.scaffold]]
@@ -171,7 +171,7 @@ timeout_sec = 900
 
 [[options.scaffold]]
 name = "DB を起動する"
-cmd = "docker compose up -d --wait"
+cmd = "{{compose}} up -d --wait"
 timeout_sec = 300
 
 [[options.scaffold]]

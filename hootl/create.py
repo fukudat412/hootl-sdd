@@ -74,6 +74,14 @@ def missing_tools(stack: stacks.Stack, options: list[str]) -> list[str]:
         need += stack.options[o].requires
     out = []
     for tool in dict.fromkeys(need):
+        if tool == "containers":
+            engine = container_engine()
+            if engine is None:
+                out.append("コンテナの道具がありません（brew install podman docker-compose → podman machine init → podman machine start）")
+            elif not engine[1]:
+                out.append(f"{engine[0]} が動いていません（" + ("podman machine start" if engine[0] == "podman"
+                                                               else "Docker Desktop を起動") + "）")
+            continue
         if not shutil.which(tool):
             out.append(f"{tool} が見つかりません")
         elif tool == "node" and (stack.raw.get("min_node")):
@@ -96,6 +104,23 @@ def _node_major() -> int | None:
         return int(out.stdout.strip())
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
+
+
+def container_engine() -> tuple[str, bool] | None:
+    """使うコンテナの道具と、動いているか。podman を先に見る（Docker Desktop より軽い）。"""
+    for name in ("podman", "docker"):
+        if shutil.which(name):
+            try:
+                ok = subprocess.run([name, "info"], capture_output=True, timeout=30).returncode == 0
+            except subprocess.TimeoutExpired:
+                ok = False
+            return name, ok
+    return None
+
+
+def compose_cmd() -> str:
+    engine = container_engine()
+    return f"{engine[0] if engine else 'docker'} compose"
 
 
 def used_vars(runs_dir: Path) -> dict[str, set[int]]:
@@ -127,6 +152,7 @@ def template_vars(req: Request, stack: stacks.Stack, ports: dict[str, int], gate
     base = {
         "name": req.name, "pkg": req.name.replace("-", "_"), "title": title,
         "hootl": str(stacks.ROOT), "python": req.python, "repo": str(req.runs_dir / req.name),
+        "compose": compose_cmd(),
         "today": now.strftime("%Y-%m-%d"), "created": now.strftime("%Y-%m-%d %H:%M"),
         **{k: str(v) for k, v in ports.items()},
         "stack": stack.name, "stack_title": stack.title, "stack_tech": stack.tech,

@@ -94,7 +94,7 @@ TOOLS = [
     ("claude", True, "Claude Code を入れる（npm i -g @anthropic-ai/claude-code など）"),
     ("codex", True, "brew install codex"),
     ("node", False, "nvm install（プロジェクトの .nvmrc の版）"),
-    ("docker", False, "Docker Desktop（DB を使うプロジェクトだけ）"),
+    ("podman", False, "brew install podman docker-compose（DB を使うプロジェクトだけ。Docker Desktop でもよい）"),
 ]
 
 

@@ -13,7 +13,7 @@ hootl setup
 
 `hootl setup` がやること（何度実行してもよい。あるものは残し、足りないものだけ作る）:
 
-1. 道具を確かめる（python・git・claude・codex・node・docker）。足りなければ入れ方を出して止まる
+1. 道具を確かめる（python・git・claude・codex・node・podman）。足りなければ入れ方を出して止まる
 2. `~/.config/hootl/web.toml` を作る。トークンを作り、権限を 600 にする。2回目以降はトークンを作り直さない
 3. `~/hootl-runs/` の下の `<名前>/hootl.toml` をプロジェクトとして拾う。**専用 clone を増やすと、設定を直さなくても画面に出る**
 4. Mac にログインしたら自動で起動するよう登録する（launchd）。いまのターミナルの PATH をそのまま渡すので、中で claude・codex・node が見つかる
