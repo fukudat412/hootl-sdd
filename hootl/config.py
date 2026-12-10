@@ -54,6 +54,16 @@ class Config:
     auto_hours: float | None = 7        # おまかせで回す時間の上限（0 か無しで、空になるまで）
     auto_max_tasks: int = 20            # 1つの仕様から取り込むのはここまで（超えた分は、優先度の低い方から保留へ）
     auto_triage: bool = True            # タスク案をレビュー役にも見せ、人が見るべきものだけ保留に回す
+    # 品質: 決まり（standards/）・文言の機械チェック・削る工程・画面のスクリーンショットと見た目のレビュー
+    copy_check: bool = True             # 画面の文言とドキュメントで、AI っぽい言い回しを安全柵で止める
+    copy_globs: list[str] = field(default_factory=lambda: list(COPY_GLOBS))
+    simplify: bool = True               # ゲートが通ったあと、削れるところを削る工程を挟む（壊れたら削る前に戻す）
+    designer: AgentSpec | None = None   # スクリーンショットを見て、UI の決まりに照らす役
+    screens_cmd: str | None = None      # スクリーンショットを撮るコマンド（{out} {routes}）。型が決める
+    screens_globs: list[str] = field(default_factory=list)   # これに当たるファイルが変わったときだけ撮る
+
+
+COPY_GLOBS = ("*.md", "*.mdx", "*.tsx", "*.jsx", "*.html", "*.vue", "*.svelte")
 
 
 def _agent(raw: dict | None) -> AgentSpec | None:
@@ -118,4 +128,10 @@ def load(path: str | Path = "hootl.toml") -> Config:
         auto_hours=float(auto["hours"]) if auto.get("hours") else (None if "hours" in auto else 7),
         auto_max_tasks=int(auto.get("max_tasks", 20)),
         auto_triage=bool(auto.get("triage", True)),
+        copy_check=bool(guard.get("copy_check", True)),
+        copy_globs=list(guard.get("copy_globs", COPY_GLOBS)),
+        simplify=bool(run.get("simplify", True)),
+        designer=_agent(agents.get("designer")),
+        screens_cmd=(raw.get("screens") or {}).get("cmd"),
+        screens_globs=list((raw.get("screens") or {}).get("globs", [])),
     )

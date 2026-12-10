@@ -10,8 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import agents, gates, gitops, guard, ideas
-from .config import Config
+from . import agents, gates, gitops, guard, ideas, standards
+from .config import Config, Gate
 from .queue import Queue, Task, now
 
 log = logging.getLogger("hootl")
@@ -146,8 +146,7 @@ class Runner:
             changes = gitops.changes(wt, base)
             diff = gitops.diff_text(wt, base)
             (run_dir / "diff.patch").write_text(diff, encoding="utf-8")
-            g = guard.check(changes, diff, task.paths, cfg.protected_paths, cfg.test_globs,
-                            cfg.forbidden_patterns, cfg.always_allowed, cfg.out_of_scope)
+            g = self._guard(changes, diff, task)
             if not g.ok:
                 return Outcome("guard", False, "; ".join(g.violations),
                                feedback="前回の試行は安全柵で差し戻されました:\n" + _bullets(g.violations),
@@ -160,6 +159,18 @@ class Runner:
                                    feedback=f"前回の試行はゲート `{r.name}` で落ちました。出力の末尾:\n```\n"
                                             f"{_tail(r.output, cfg.feedback_tail_chars)}\n```",
                                    cost_usd=cost, turns=turns)
+
+            # 3.5 削る（振る舞いを変えずに最小に）。壊したら削る前に戻す
+            if cfg.simplify:
+                diff, g = self._simplify(task, wt, base, run_dir, env, diff, g)
+
+            # 3.8 画面を撮って、見た目を見る（画面に関わる変更のときだけ）
+            seen = self._design(task, wt, base, run_dir, env)
+            if seen is not None and not seen.passed:
+                return Outcome("design", False, "; ".join(seen.findings)[:500],
+                               feedback="前回の試行は、画面の見た目のレビューで差し戻されました。指摘:\n"
+                                        + _bullets(seen.findings),
+                               cost_usd=cost, turns=turns)
 
             # 4. 独立レビュー
             if cfg.reviewer:
@@ -213,6 +224,77 @@ class Runner:
         finally:
             gitops.remove_worktree(cfg.repo, wt, branch)
 
+    def _guard(self, changes, diff: str, task: Task) -> guard.GuardResult:
+        cfg = self.cfg
+        return guard.check(changes, diff, task.paths, cfg.protected_paths, cfg.test_globs,
+                           cfg.forbidden_patterns, cfg.always_allowed, cfg.out_of_scope,
+                           standards.slop_patterns(cfg) if cfg.copy_check else None, cfg.copy_globs)
+
+    def _simplify(self, task: Task, wt: Path, base: str, run_dir: Path, env: dict, diff: str,
+                  g: guard.GuardResult) -> tuple[str, guard.GuardResult]:
+        """削る担当に最小にさせる。安全柵かゲートで落ちたら、削る前に戻して先へ進む（実装は合格している）。"""
+        cfg = self.cfg
+        before = gitops.head(wt)
+        prompt = self._template("simplify.md").format(
+            id=task.id, title=task.title, description=task.description, base=base,
+            gates="\n".join(f"  - `{x.cmd}`" for x in cfg.gates) or "  - （ゲートなし）",
+            standards=standards.text(cfg, ("code", "writing")))
+        result = agents.run_agent(cfg.implementer, prompt, wt, run_dir / "simplify.log",
+                                  {**env, "HOOTL_ROLE": "simplifier"})
+        if not result.ok or not gitops.commit_all(wt, f"hootl({task.id}): simplify"):
+            gitops.git(wt, "reset", "--hard", before)
+            return diff, g
+        new_diff = gitops.diff_text(wt, base)
+        new_g = self._guard(gitops.changes(wt, base), new_diff, task)
+        broken = None if new_g.ok else "安全柵: " + "; ".join(new_g.violations)
+        if broken is None:
+            for r in gates.run_gates(cfg.gates, wt, run_dir, env, prefix="simplify-gate"):
+                if not r.ok:
+                    broken = f"ゲート {r.name}"
+                    break
+        if broken:
+            log.info("… %s 削った結果が %s で落ちたので、削る前に戻します", task.id, broken)
+            (run_dir / "simplify-reverted.txt").write_text(broken + "\n", encoding="utf-8")
+            gitops.git(wt, "reset", "--hard", before)
+            return diff, g
+        shrink = len(diff) - len(new_diff)
+        log.info("✂ %s 削った（差分 %+d 文字）", task.id, -shrink)
+        (run_dir / "diff.patch").write_text(new_diff, encoding="utf-8")
+        return new_diff, new_g
+
+    def _design(self, task: Task, wt: Path, base: str, run_dir: Path, env: dict):
+        """画面に関わる変更なら撮って、見た目の担当に見せる。撮れない・役がいないときは見ない（None）。"""
+        cfg = self.cfg
+        if not (cfg.designer and cfg.screens_cmd):
+            return None
+        changed = [path for _, path in gitops.changes(wt, base)]
+        if cfg.screens_globs and not any(guard._matches(c, cfg.screens_globs) for c in changed):
+            return None
+        out = wt / ".hootl-screens"   # 見た目の担当が作業フォルダの中で Read できるように（コミットはしない）
+        out.mkdir(exist_ok=True)
+        routes = ",".join(screen_routes(changed))
+        cmd = cfg.screens_cmd.replace("{out}", str(out)).replace("{routes}", routes)
+        shot = list(gates.run_gates([Gate("screens", cmd, 300)], wt, run_dir, env, prefix="screens"))[0]
+        pics = sorted(out.glob("*.png"))
+        keep = run_dir / "screens"   # 人があとで見られるように控える
+        keep.mkdir(exist_ok=True)
+        for pic in pics:
+            (keep / pic.name).write_bytes(pic.read_bytes())
+        if not shot.ok or not pics:
+            log.warning("… %s 画面を撮れなかったので、見た目のレビューは飛ばします（code %s）", task.id, shot.code)
+            return None
+        prompt = self._template("design.md").format(
+            id=task.id, title=task.title, description=task.description,
+            screens="\n".join(f"- {p.relative_to(wt)}" for p in pics), standards=standards.text(cfg, ("ui", "writing")))
+        res = agents.run_agent(cfg.designer, prompt, wt, run_dir / "design.log", {**env, "HOOTL_ROLE": "designer"})
+        verdict = agents.parse_verdict(res.output)
+        if not verdict.raw_ok:
+            log.warning("… %s 見た目の担当が判定を返しませんでした（code %s）。飛ばします", task.id, res.code)
+            return None
+        (run_dir / "design.json").write_text(
+            json.dumps({"passed": verdict.passed, "findings": verdict.findings}, ensure_ascii=False), encoding="utf-8")
+        return verdict
+
     def _note(self, output: str, source: str, task: Task) -> None:
         """出力の ::idea 行をネタ帳に移す。ためるだけで、このランでは作らない。"""
         try:
@@ -235,6 +317,7 @@ class Runner:
             paths="\n".join(f"- `{p}`" for p in task.paths),
             gates="\n".join(f"  - `{g.cmd}`" for g in self.cfg.gates) or "  - （ゲートなし）",
             feedback=feedback, ideas=ideas.fragment(self.cfg, self.book),
+            standards=standards.text(self.cfg),
         )
 
     def _review_prompt(self, task: Task, diff: str, out_of_scope: list[str] | None = None) -> str:
@@ -251,5 +334,21 @@ class Runner:
         return self._template("review.md").format(
             id=task.id, title=task.title, description=task.description,
             acceptance=_bullets(task.acceptance), diff=diff, scope_note=scope_note,
-            ideas=ideas.fragment(self.cfg, self.book),
+            ideas=ideas.fragment(self.cfg, self.book), standards=standards.text(self.cfg, ("code", "writing")),
         )
+
+
+def screen_routes(changed: list[str], limit: int = 6) -> list[str]:
+    """変わったページのファイルから、撮る URL を決める（Next.js の app/ の決まり）。いつもトップを含める。"""
+    routes = ["/"]
+    for path in changed:
+        parts = path.split("/")
+        if "app" not in parts or not parts[-1].startswith("page."):
+            continue
+        segs = [s for s in parts[parts.index("app") + 1:-1] if not (s.startswith("(") and s.endswith(")"))]
+        if any(s.startswith("[") or s.startswith("@") for s in segs):
+            continue                 # 動的なページは URL が決まらないので撮らない
+        r = "/" + "/".join(segs)
+        if r not in routes:
+            routes.append(r)
+    return routes[:limit]

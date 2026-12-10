@@ -21,12 +21,14 @@
 
 ## 型とオプション
 
+どの型も、`standards/` の決まり（最小のコード・文言・UI）で書き、削る工程とレビューを通る（`docs/quality.md`）。
+
 | 型 | 中身 | ゲート（■は既定で使う、□は使わない） | 起動確認 |
 | --- | --- | --- | --- |
-| Webアプリ（web-next） | Next.js 16・React 19・TypeScript・Tailwind 4・Vitest | ■lint ■型 ■単体（必須） ■ビルド □起動 | 本番ビルドを起動して `/api/health` |
-| スマホアプリ（mobile-expo） | Expo SDK 58・expo-router・Jest | ■lint ■型 ■単体（必須） ■iOS 向けの書き出し □依存の版 | Web 版を書き出して開く |
-| バッチ（batch-python） | Python 3.11+・pytest・ruff・mypy | ■lint ■書式 ■型 ■単体（必須） ■`--dry-run` | `--dry-run` で1回流す |
-| Cloudflare Workers（worker-cf） | Hono 4・wrangler 4・Vitest。HTTP と Cron Triggers | ■lint ■型 ■単体（必須） ■wrangler の dry-run □起動 | `wrangler dev` で `/api/health` |
+| Webアプリ（web-next） | Next.js 16・React 19・TypeScript・Tailwind 4・Vitest | ■lint ■型 ■単体（必須） ■使われないコード（knip） ■重複（jscpd） ■ビルド □起動。画面が変わったら撮って見た目を見る | 本番ビルドを起動して `/api/health` |
+| スマホアプリ（mobile-expo） | Expo SDK 58・expo-router・Jest | ■lint ■型 ■単体（必須） ■使われないコード（knip） ■重複（jscpd） ■iOS 向けの書き出し □依存の版 | Web 版を書き出して開く |
+| バッチ（batch-python） | Python 3.11+・pytest・ruff・mypy | ■lint ■書式 ■型 ■使われないコード（vulture） ■単体（必須） ■`--dry-run` | `--dry-run` で1回流す |
+| Cloudflare Workers（worker-cf） | Hono 4・wrangler 4・Vitest。HTTP と Cron Triggers | ■lint ■型 ■単体（必須） ■使われないコード（knip） ■重複（jscpd） ■wrangler の dry-run □起動 | `wrangler dev` で `/api/health` |
 
 | オプション | 型 | 足されるもの |
 | --- | --- | --- |

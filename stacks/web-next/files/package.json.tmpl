@@ -8,6 +8,8 @@
     "start": "next start -p {{port}}",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "unused": "knip",
+    "dupes": "jscpd src --min-tokens 50 --ignore-identifiers --exit-code 1"
   }
 }

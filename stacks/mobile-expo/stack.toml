@@ -23,13 +23,18 @@ timeout_sec = 900
 
 [[scaffold]]
 name = "SDK に合う版で依存を入れる"
-cmd = "EXPO_OFFLINE=1 npx expo install expo-router react react-dom react-native react-native-web react-native-safe-area-context react-native-screens expo-linking expo-constants expo-status-bar -- --no-audit --no-fund"
+cmd = "EXPO_OFFLINE=1 npx expo install expo-router react react-dom react-native react-native-web react-native-safe-area-context react-native-screens expo-linking expo-constants expo-status-bar expo-system-ui -- --no-audit --no-fund"
 timeout_sec = 900
 
 [[scaffold]]
 name = "開発用の依存を入れる"
 cmd = "EXPO_OFFLINE=1 npx expo install --dev typescript @types/react jest-expo jest @testing-library/react-native eslint eslint-config-expo -- --no-audit --no-fund"
 timeout_sec = 900
+
+[[scaffold]]
+name = "コードを見る道具を入れる"
+cmd = "npm install -D --no-audit --no-fund knip@6 jscpd@5 @jest/globals@$(node -p \"require('jest/package.json').version.split('.')[0]\")"
+timeout_sec = 600
 
 [[setup]]
 name = "node"
@@ -56,6 +61,16 @@ name = "unit"
 title = "単体テスト（Jest）"
 cmd = "npx jest --ci"
 required = true
+
+[[gates]]
+name = "unused"
+title = "使われないコード・export・依存がない（knip）"
+cmd = "npx knip --no-progress"
+
+[[gates]]
+name = "dupes"
+title = "同じコードの重複がない（jscpd）"
+cmd = "npx jscpd app src --min-tokens 50 --ignore-identifiers --exit-code 1 --silent"
 
 [[gates]]
 name = "bundle"

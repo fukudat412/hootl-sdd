@@ -24,7 +24,9 @@ def _matches(path: str, globs: list[str]) -> bool:
 
 def check(changes: list[tuple[str, str]], diff: str, allowed: list[str], protected: list[str],
           test_globs: list[str], forbidden_patterns: list[str],
-          always_allowed: list[str] | None = None, out_of_scope: str = "block") -> GuardResult:
+          always_allowed: list[str] | None = None, out_of_scope: str = "block",
+          copy_patterns: list[tuple[re.Pattern[str], str]] | None = None,
+          copy_globs: list[str] | None = None) -> GuardResult:
     """protected = 判定する側（ゲート・規約・CI）。always_allowed = どのタスクでも触ってよいもの（依存・スキーマなど）。"""
     violations: list[str] = []
     outside: list[str] = []
@@ -51,4 +53,27 @@ def check(changes: list[tuple[str, str]], diff: str, allowed: list[str], protect
         for hit in hits[:3]:
             violations.append(f"禁止パターン `{pattern}` を追加: {hit[:120]}")
 
+    # 画面の文言とドキュメント: AI っぽい言い回し（standards/slop.toml）。テストは見ない
+    if copy_patterns and copy_globs:
+        shown = 0
+        for path, line in added_lines(diff):
+            if not _matches(path, copy_globs) or _matches(path, test_globs):
+                continue
+            for rx, why in copy_patterns:
+                m = rx.search(line)
+                if m and shown < 8:
+                    violations.append(f"文言: {path} の「{m.group(0)}」— {why}（{line.strip()[:80]}）")
+                    shown += 1
+
     return GuardResult(ok=not violations, violations=violations, out_of_scope=outside)
+
+
+def added_lines(diff: str) -> list[tuple[str, str]]:
+    """差分で足された行を (ファイル, 行) で返す。"""
+    out, path = [], ""
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[4:].removeprefix("b/")
+        elif line.startswith("+") and path and path != "/dev/null":
+            out.append((path, line[1:]))
+    return out

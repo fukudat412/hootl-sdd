@@ -9,6 +9,8 @@
     "types": "wrangler types",
     "lint": "eslint .",
     "typecheck": "wrangler types && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "unused": "knip",
+    "dupes": "jscpd src --min-tokens 50 --ignore-identifiers --exit-code 1"
   }
 }

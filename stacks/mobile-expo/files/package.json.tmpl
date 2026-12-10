@@ -10,6 +10,8 @@
     "web": "expo start --web",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "jest"
+    "test": "jest",
+    "unused": "knip",
+    "dupes": "jscpd app src --min-tokens 50 --ignore-identifiers --exit-code 1"
   }
 }

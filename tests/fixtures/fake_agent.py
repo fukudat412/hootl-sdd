@@ -39,6 +39,20 @@ if role == "triage":   # タスク案の仕分け: 既定は全部通す。triag
         print(json.dumps({"id": tid, "hold": hold, **({"reason": "1: 外部サービスの鍵が要る"} if hold else {})},
                          ensure_ascii=False))
     sys.exit(0)
+if role == "simplifier":   # 削る担当: 余分なファイルを消す／わざと壊す（戻されるはず）／何もしない
+    if scenario == "simplify_shrink":
+        pathlib.Path("src", f"{task}-extra.txt").unlink(missing_ok=True)
+    elif scenario == "simplify_break":
+        pathlib.Path("src", f"{task}.txt").write_text("bad")
+    print(json.dumps({"type": "result", "result": "削りました", "total_cost_usd": 0.1, "num_turns": 2}))
+    sys.exit(0)
+if role == "designer":     # 見た目の担当: 画像の場所がプロンプトにあることを確かめて判定
+    assert ".hootl-screens/" in prompt, prompt
+    if scenario == "design_fail_once" and attempt == 1:
+        print('{"verdict": "fail", "findings": ["390px で見出しがはみ出している"]}')
+    else:
+        print('{"verdict": "pass", "findings": []}')
+    sys.exit(0)
 if role == "reviewer":
     if scenario == "review_flaky":   # 1回目だけ、何も返さずに落ちる（レビュー役の一時的な不調）
         seen = pathlib.Path(os.environ["FAKE_PROMPT_LOG"]).read_text().count(f"=== reviewer {task} {attempt}\n")
@@ -65,6 +79,10 @@ if scenario == "crash":
     sys.exit(1)
 if scenario == "noop":
     sys.exit(0)
+if scenario == "simplify_shrink":
+    (src / f"{task}-extra.txt").write_text("ok")
+if scenario == "slop":
+    (src / f"{task}.md").write_text("様々な機能をシームレスに使える\n")
 if scenario == "outside":
     pathlib.Path("other").mkdir(exist_ok=True)
     (pathlib.Path("other") / f"{task}.txt").write_text("ok")

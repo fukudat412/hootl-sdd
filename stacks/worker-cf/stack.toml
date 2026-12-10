@@ -24,7 +24,7 @@ timeout_sec = 900
 
 [[scaffold]]
 name = "開発用の依存を入れる"
-cmd = "npm install -D --no-audit --no-fund wrangler@4 typescript@~6.0 vitest@5 vite@8 eslint@10 @eslint/js@10 typescript-eslint@8 @types/node"
+cmd = "npm install -D --no-audit --no-fund wrangler@4 typescript@~6.0 vitest@5 vite@8 eslint@10 @eslint/js@10 typescript-eslint@8 @types/node knip@6 jscpd@5"
 timeout_sec = 900
 
 [[setup]]
@@ -52,6 +52,16 @@ name = "unit"
 title = "単体テスト（Vitest）"
 cmd = "npx vitest run"
 required = true
+
+[[gates]]
+name = "unused"
+title = "使われないコード・export・依存がない（knip）"
+cmd = "npx knip --no-progress"
+
+[[gates]]
+name = "dupes"
+title = "同じコードの重複がない（jscpd）"
+cmd = "npx jscpd src --min-tokens 50 --ignore-identifiers --exit-code 1 --silent"
 
 [[gates]]
 name = "build"

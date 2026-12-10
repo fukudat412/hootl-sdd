@@ -92,7 +92,7 @@ def catalog(tmp_path, monkeypatch):
     agent = f'cmd = ["{sys.executable}", "{FAKE_AGENT}"]'
     # base.toml の cmd はエージェントの3役だけ。全部を偽のエージェントに差し替える
     text = re.sub(r"^cmd = \[.*?\]$", agent, base.read_text(), flags=re.S | re.M)
-    assert text.count(agent) == 3
+    assert text.count(agent) == 4
     base.write_text(text)
     tiny = root / "tiny"
     (tiny / "files").mkdir(parents=True)

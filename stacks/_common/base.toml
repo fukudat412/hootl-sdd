@@ -31,6 +31,11 @@ timeout_sec = 3600
 cmd = ["codex", "exec", "--model", "gpt-6.1-sol", "--sandbox", "read-only", "-"]
 timeout_sec = 1200
 
+[agents.designer]
+# 画面のスクリーンショットを見る役（型が [screens] を持つときだけ動く）。画像を読めるので Claude
+cmd = ["claude", "-p", "--model", "opus", "--output-format", "text", "--allowedTools", "Read"]
+timeout_sec = 900
+
 [guard]
 out_of_scope = "review"
 # 判定する側（ゲート・規約・CI）だけを守る。型ごとの設定ファイルは stack.toml で足す

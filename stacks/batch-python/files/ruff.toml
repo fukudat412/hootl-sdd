@@ -3,6 +3,10 @@ target-version = "py311"
 extend-exclude = [".hootl", ".venv"]
 
 [lint]
-select = ["E", "F", "I", "B", "UP", "SIM"]
+# C90: 複雑すぎる関数 / ARG: 使われない引数 / ERA: コメントアウトしたコード / PIE・RET: 無駄な pass・return
+select = ["E", "F", "I", "B", "UP", "SIM", "C90", "ARG", "ERA", "PIE", "RET"]
 # 行の長さは ruff format に任せる（日本語の文字列で無理に折り返さない）
 ignore = ["E501"]
+
+[lint.mccabe]
+max-complexity = 8

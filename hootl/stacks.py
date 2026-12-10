@@ -274,6 +274,8 @@ def compose(stack_section: dict, repo: Path | None = None, stacks_dir: Path | No
         env.update(layer.get("env", {}))
         for k, v in layer.get("run", {}).items():
             base.setdefault("run", {})[k] = v
+        if "screens" in layer:     # 画面を撮る方法は型が決める（オプションが上書きしてもよい）
+            base["screens"] = dict(layer["screens"])
     base["setup"] = setup
     by_name = {g.name: g for g in stack.gates(options)}
     base["gates"] = [by_name[n].as_raw() for n in gate_names]

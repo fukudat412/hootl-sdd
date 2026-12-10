@@ -16,6 +16,7 @@
 | [docs/tech-stack.md](docs/tech-stack.md) | ハーネス・エージェント・対象アプリの技術選定 |
 | [docs/how-it-works.html](docs/how-it-works.html) | 仕組みの図解（ブラウザで開く） |
 | [docs/web-admin.md](docs/web-admin.md) | Web 管理画面の動かし方（手元・スマホから・常時起動） |
+| [docs/quality.md](docs/quality.md) | 品質の仕組み: 決まり（standards/）・文言の機械チェック・削る工程・画面を撮って見た目を見る・厳しくしたレビュー |
 | [docs/new-app.md](docs/new-app.md) | 新しいアプリをカタログ（型・オプション・ゲート部品）から作る。カタログの増やし方 |
 | [docs/RUNBOOK-onboard.md](docs/RUNBOOK-onboard.md) | 新しいプロジェクトに hootl を導入する手順（Claude Code が実行する）。テンプレートは `kits/_template/` |
 

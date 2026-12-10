@@ -41,6 +41,11 @@ title = "型チェック（mypy）"
 cmd = ".venv/bin/mypy src tests"
 
 [[gates]]
+name = "unused"
+title = "使われないコードがない（vulture）"
+cmd = ".venv/bin/vulture src tests --min-confidence 80"
+
+[[gates]]
 name = "unit"
 title = "単体テスト（pytest）"
 cmd = ".venv/bin/pytest"
