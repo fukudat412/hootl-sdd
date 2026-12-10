@@ -2,7 +2,8 @@
 
 人の承認の代わりに置くもの:
   仕様   「## やること」があること（specs.freeze）。決めきれない点は、書き手が自分で決めて「自分で決めたこと」に残す
-  計画   specs.check_plan（id の重なり・行き先のない依存・依存の輪・件数の上限）
+  計画   1件ずつ確かめる（specs.triage_plan: id の重なり・行き先のない依存・依存の輪・件数の上限、
+         レビュー役の仕分け prompts/triage.md）。通ったものは取り込み、引っかかったものだけ保留に積む
   実装   これまでどおり 安全柵 → ゲート → 独立レビュー
 
 確かめで通らなければ、そこで止めて成果物（下書き・タスク案）を残す。人が「仕様」「計画と承認」から続きをやれる。
@@ -14,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -88,8 +90,43 @@ def plan(cfg: Config, queue: Queue, spec_path: Path) -> int:
     return len(lines)
 
 
-def approve(cfg: Config, queue: Queue) -> int:
-    """人の承認の代わり。確かめを通ったタスク案だけを取り込む。通らなければ、案は残して止まる。"""
+def review_plan(cfg: Config, spec_path: Path | None, tasks: list[dict]) -> dict[str, str]:
+    """レビュー役に、人が見るべきタスク案を選ばせる。id → 理由。動かなければ空（機械の確かめだけで進む）。"""
+    if not cfg.auto_triage or not cfg.reviewer or not tasks:
+        return {}
+    spec = spec_path.read_text(encoding="utf-8") if spec_path and spec_path.is_file() else "（仕様のファイルなし）"
+    lines = "\n".join(json.dumps(t, ensure_ascii=False) for t in tasks)
+    prompt = (cfg.prompts_dir / "triage.md").read_text(encoding="utf-8").format(spec=spec, tasks=lines)
+    result = agents.run_agent(cfg.reviewer, prompt, cfg.repo, cfg.state_dir / "triage.log",
+                              {**cfg.extra_env, **ROLE_ENV, "HOOTL_ROLE": "triage"})
+    ids = {str(t["id"]) for t in tasks}
+    out: dict[str, str] = {}
+    seen = 0
+    for ln in result.stdout.splitlines():
+        ln = ln.strip()
+        if not ln.startswith("{"):
+            continue
+        try:
+            row = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        tid = str(row.get("id", ""))
+        if tid not in ids:
+            continue
+        seen += 1
+        if row.get("hold") is True:
+            out[tid] = str(row.get("reason") or "理由の書かれていない保留")
+    if not result.ok or not seen:
+        say(f"レビュー役の仕分けが返りませんでした（code {result.code}）。機械の確かめだけで進めます")
+    return out
+
+
+def approve(cfg: Config, queue: Queue, spec_path: Path | None = None) -> int:
+    """人の承認の代わり。1件ずつ確かめて、通ったものは取り込み、引っかかったものだけ保留に積む。
+
+    形が読めない（JSONL として壊れている）ときだけ、案を丸ごと残して止まる。
+    全部が保留になったときも止まる（回すものがない）。
+    """
     path = specs.proposed_path(cfg)
     if not path.exists():
         raise Stopped("タスク案がありません")
@@ -97,10 +134,21 @@ def approve(cfg: Config, queue: Queue) -> int:
         tasks = specs.validate_jsonl(path.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise Stopped(f"タスク案を取り込めません: {exc}。管理画面の「計画と承認」で直してください") from exc
-    problems = specs.check_plan(tasks, queue, cfg.auto_max_tasks)
-    if problems:
-        raise Stopped("タスク案を取り込めません: " + " / ".join(problems) + "。管理画面の「計画と承認」で直してください")
-    return specs.import_proposed(cfg, queue)
+    flagged = review_plan(cfg, spec_path, tasks)
+    ok, held = specs.triage_plan(tasks, queue, cfg.auto_max_tasks, flagged)
+    source = spec_path.name if spec_path else "plan"
+    specs.hold(cfg, held, source)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    if ok:
+        part = cfg.state_dir / f"imported-{stamp}.jsonl"
+        part.write_text("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in ok), encoding="utf-8")
+        queue.import_jsonl(part)
+    path.rename(path.with_name(f"proposed-{stamp}.jsonl"))   # 元の案は控えに
+    for t, why in held:
+        say(f"保留: {t['id']} {t.get('title', '')} — {why}")
+    if not ok:
+        raise Stopped(f"タスク案 {len(tasks)} 件をすべて保留に回しました。「計画と承認」の保留から選んでください")
+    return len(ok)
 
 
 def ready(cfg: Config, drafting: bool) -> None:
@@ -140,8 +188,9 @@ def pipeline(cfg: Config, queue: Queue, run: Callable[[], int] | None, idea: str
     n = plan(cfg, queue, spec)
     say(f"{n} 件のタスク案ができました")
     phase("import")
-    imported = approve(cfg, queue)
-    say(f"{imported} 件を「待ち」に入れました（機械の確認を通過）")
+    imported = approve(cfg, queue, spec)
+    held = len(specs.list_held(cfg))
+    say(f"{imported} 件を「待ち」に入れました" + (f"（保留は全部で {held} 件。「計画と承認」で見られます）" if held else ""))
     if run is None:
         return 0
     phase("run")

@@ -390,7 +390,8 @@ def project_summary(p: Project, jobs: Jobs) -> dict:
     job = jobs.get(p.name)
     return {"name": p.name, "counts": counts, "error": error,
             "job": job.info() if job else None, "auto": auto, "ideas_new": ideas_new,
-            "has_proposed": (p.cfg.state_dir / "proposed-tasks.jsonl").exists() if not error else False}
+            "has_proposed": (p.cfg.state_dir / "proposed-tasks.jsonl").exists() if not error else False,
+            "held": len(specs.list_held(p.cfg)) if not error else 0}
 
 
 def parse_progress(text: str) -> dict:
@@ -505,7 +506,7 @@ class Api:
         existing = {t.id: t.status for t in p.queue().all()}
         for t in tasks:
             t["_existing"] = existing.get(t["id"])
-        return {"text": text, "tasks": tasks, "error": error,
+        return {"text": text, "tasks": tasks, "error": error, "held": specs.list_held(p.cfg),
                 "spec": p.spec, "spec_exists": (p.cfg.repo / p.spec).is_file()}
 
     # POST
@@ -520,6 +521,19 @@ class Api:
     def import_proposed(self, name: str) -> dict:
         p = self.project(name)
         return {"imported": specs.import_proposed(p.cfg, p.queue())}   # 取り込んだ案は控えとして残る
+
+    def release_held(self, name: str, ids: list[str]) -> dict:
+        """保留から「待ち」へ（人が見て通す分）。"""
+        p = self.project(name)
+        if not ids:
+            raise ValueError("取り込むタスクを選んでください")
+        return {"imported": specs.release_held(p.cfg, p.queue(), ids)}
+
+    def discard_held(self, name: str, ids: list[str]) -> dict:
+        p = self.project(name)
+        if not ids:
+            raise ValueError("捨てるタスクを選んでください")
+        return {"discarded": specs.discard_held(p.cfg, ids)}
 
     def discard_proposed(self, name: str) -> dict:
         """タスク案を取り込まずに下げる（消さずに discarded-<日時>.jsonl に回す）。"""
@@ -985,6 +999,10 @@ def make_handler(api: Api):
                         return self._json(200, api.import_proposed(name))
                     if what == "proposed-discard":
                         return self._json(200, api.discard_proposed(name))
+                    if what == "held-import":
+                        return self._json(200, api.release_held(name, [str(i) for i in body.get("ids", [])]))
+                    if what == "held-discard":
+                        return self._json(200, api.discard_held(name, [str(i) for i in body.get("ids", [])]))
                     if what == "idea-add":
                         return self._json(200, api.idea_add(name, str(body.get("title", "")), str(body.get("body", ""))))
                     if what in ("idea-drop", "idea-restore"):

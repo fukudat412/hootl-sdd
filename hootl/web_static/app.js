@@ -162,7 +162,8 @@ function renderTabBadges() {
   if (b) b.textContent = n ? `ネタ帳 ${n}` : 'ネタ帳';
   const waiting = state.data?.summary?.has_proposed;
   const pb = document.querySelector('.tabs button[data-tab="plan"]');
-  if (pb) pb.textContent = waiting ? '計画と承認 ●' : '計画と承認';
+  const held = state.data?.summary?.held || 0;
+  if (pb) pb.textContent = (waiting ? '計画と承認 ●' : '計画と承認') + (held ? ` 保留${held}` : '');
 }
 
 // ---- 描画: 回す・止める ----
@@ -331,14 +332,17 @@ async function renderPlan() {
   const job = state.data?.summary?.job;
   const planning = job && job.alive && job.kind === 'plan';
   const kids = [h('p', { class: 'plan-intro' }, isAuto()
-    ? 'おまかせのときは、タスク案はここで止まらずに「待ち」へ入ります。ここに並ぶのは、機械の確認（id の重なり・行き先のない依存・件数）で止まった案と、自分で読みたくて作った案だけです。'
+    ? 'おまかせのときは、タスク案は1件ずつ確かめて、通ったものから「待ち」へ入ります。引っかかったもの（機械の確認・レビュー役の仕分け・件数の上限）だけが下の「保留」に積まれます。上に並ぶのは、自分で読みたくて作った案と、形が読めずに止まった案です。'
     : 'タスク案を読んで直し、承認します。承認したタスクだけが「待ち」に入ります（人が判断する唯一の場所）。新しく作りたいものは「仕様」タブから。')];
   kids.push(h('div', { class: 'plan-actions' },
     planning ? h('strong', {}, 'タスク案を作っています…（数分）') : null,
     !planning && d.spec_exists ? h('button', { class: 'ghost', type: 'button', onclick: startPlan }, `${d.spec} から作る`) : null,
     h('button', { class: 'ghost', type: 'button', onclick: () => switchTab('spec') }, '仕様タブへ')));
   if (planning || !d.text.trim()) {
-    kids.push(h('p', { class: 'empty' }, planning ? 'できあがったら、ここに並びます。' : 'いまタスク案はありません。「仕様」タブで作りたいものを書くと、ここまで進みます。'));
+    if (planning || !d.held.length) {
+      kids.push(h('p', { class: 'empty' }, planning ? 'できあがったら、ここに並びます。' : 'いまタスク案はありません。「仕様」タブで作りたいものを書くと、ここまで進みます。'));
+    }
+    kids.push(...heldSection(d.held));
     return el.replaceChildren(...kids);
   }
   if (d.error) kids.push(h('p', { class: 'err' }, `タスク案に問題があります: ${d.error}`));
@@ -366,7 +370,54 @@ async function renderPlan() {
     try { await api(`${P()}/proposed-discard`, {}); toast('タスク案を捨てました'); await refresh(); renderPlan(); } catch (e) { toast(e.message, true); }
   });
   kids.push(h('div', { class: 'plan-actions', style: 'margin-top:14px' }, approve, discard));
+  kids.push(...heldSection(d.held));
   el.replaceChildren(...kids);
+}
+
+// おまかせで止めた分（1件ずつ確かめて、引っかかったものだけ積んである）
+function heldSection(held) {
+  if (!held.length) return [];
+  const chosen = new Set();
+  const count = h('span', { class: 'sub' });
+  const go = h('button', { class: 'btn go', type: 'button', disabled: true }, '選んだものを「待ち」に入れる');
+  const drop = h('button', { class: 'btn danger', type: 'button', disabled: true }, '選んだものを捨てる');
+  const sync = () => {
+    count.textContent = chosen.size ? `${chosen.size}件を選んでいます` : '';
+    go.disabled = drop.disabled = !chosen.size;
+  };
+  const act = async (what, label) => {
+    try {
+      const r = await api(`${P()}/held-${what}`, { ids: [...chosen] });
+      toast(what === 'import' ? `${r.imported}件を「待ち」に入れました` : `${r.discarded}件を捨てました（控えは残っています）`);
+      await refresh();
+      renderPlan();
+    } catch (e) { toast(e.message, true); }
+    return label;
+  };
+  go.onclick = () => act('import');
+  drop.onclick = () => twoStep(drop, '選んだものを捨てる', 'もう一度押すと捨てます', () => act('discard'));
+  const all = h('button', { class: 'ghost', type: 'button', onclick: () => {
+    const boxes = [...document.querySelectorAll('#tab-plan .held input[type=checkbox]')];
+    const on = boxes.some((b) => !b.checked);
+    boxes.forEach((b) => { b.checked = on; b.dispatchEvent(new Event('change')); });
+  } }, 'すべて選ぶ／外す');
+  const cards = held.map((t) => {
+    const box = h('input', { type: 'checkbox', 'aria-label': `${t.id} を選ぶ` });
+    box.addEventListener('change', () => { if (box.checked) chosen.add(t.id); else chosen.delete(t.id); sync(); });
+    return h('article', { class: 'proposal held' },
+      h('h4', {}, h('label', { style: 'display:flex;gap:10px;align-items:baseline;cursor:pointer' }, box, `${t.id}　${t.title}`)),
+      h('p', { class: 'held-why' }, t._held?.reason || '理由なし'),
+      h('div', { class: 'sub' }, [t.epic, t.depends_on?.length ? `先に: ${t.depends_on.join('、')}` : null,
+        t._held?.at ? `${t._held.at} に保留` : null, t._held?.source].filter(Boolean).join('　')),
+      h('ol', {}, (t.acceptance || []).map((a) => h('li', {}, a))));
+  });
+  return [
+    h('h3', { class: 'section-title' }, `保留 ${held.length}件`),
+    h('p', { class: 'plan-intro' }, 'おまかせで、1件ずつ確かめて引っかかったものだけをここに積んでいます（ほかは止めずに「待ち」へ入れて、回しています）。見て通すものは「待ち」へ、要らないものは捨てます。'),
+    h('div', { class: 'plan-actions' }, all, count),
+    ...cards,
+    h('div', { class: 'plan-actions', style: 'margin-top:14px' }, go, drop),
+  ];
 }
 
 async function startPlan() {

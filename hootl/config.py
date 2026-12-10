@@ -52,7 +52,8 @@ class Config:
     auto_approve: bool = True
     auto_run: bool = True               # 取り込んだら、そのまま回す
     auto_hours: float | None = 7        # おまかせで回す時間の上限（0 か無しで、空になるまで）
-    auto_max_tasks: int = 20            # 1つの仕様からこれより多く出たら、人に回す
+    auto_max_tasks: int = 20            # 1つの仕様から取り込むのはここまで（超えた分は、優先度の低い方から保留へ）
+    auto_triage: bool = True            # タスク案をレビュー役にも見せ、人が見るべきものだけ保留に回す
 
 
 def _agent(raw: dict | None) -> AgentSpec | None:
@@ -116,4 +117,5 @@ def load(path: str | Path = "hootl.toml") -> Config:
         auto_run=bool(auto.get("run", True)),
         auto_hours=float(auto["hours"]) if auto.get("hours") else (None if "hours" in auto else 7),
         auto_max_tasks=int(auto.get("max_tasks", 20)),
+        auto_triage=bool(auto.get("triage", True)),
     )

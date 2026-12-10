@@ -312,3 +312,7 @@ textarea.spec-edit { min-height: 380px; }
   color: var(--steel); text-decoration: none; white-space: nowrap;
 }
 .help-link:hover { color: var(--ink); border-color: var(--steel); }
+
+/* 保留（おまかせで止めた分） */
+.proposal.held { border-left: 3px solid var(--amber); }
+.held-why { margin: 4px 0 6px; font-size: 13.5px; }

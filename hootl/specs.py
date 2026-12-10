@@ -176,6 +176,142 @@ def check_plan(tasks: list[dict], queue: Queue, max_tasks: int) -> list[str]:
     return problems
 
 
+def _cycle_members(deps: dict[str, list[str]]) -> set[str]:
+    """依存の輪に入っているタスク（案の中だけで見る）。"""
+    members: set[str] = set()
+    for start in deps:
+        stack, seen = [(start, [start])], set()
+        while stack:
+            node, path = stack.pop()
+            for d in deps.get(node, []):
+                if d == start:
+                    members.update(path)
+                elif d in deps and d not in seen:
+                    seen.add(d)
+                    stack.append((d, path + [d]))
+    return members
+
+
+def triage_plan(tasks: list[dict], queue: Queue, max_tasks: int,
+                extra: dict[str, str] | None = None) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """1件ずつ決める: 通るものは取り込み、引っかかったものだけ保留に回す（全部を止めない）。
+
+    保留にするのは check_plan と同じもの（id の重なり・行き先のない依存・依存の輪・空の受け入れ条件）に、
+    extra（レビュー役が「人が見るべき」とした id → 理由）と、件数の上限を超えた分（優先度の低い方から）を足したもの。
+    保留のタスクに（間接にでも）依存するタスクも保留にする（取り込むと、永久に待ちのまま残るため）。
+    """
+    existing = {t.id for t in queue.all()}
+    ids = [str(t["id"]) for t in tasks]
+    known = existing | set(ids)
+    deps = {str(t["id"]): [str(d) for d in t.get("depends_on") or []] for t in tasks}
+    reason: dict[str, str] = {}
+    looped = _cycle_members(deps)
+    for t in tasks:
+        tid = str(t["id"])
+        unknown = [d for d in deps[tid] if d not in known]
+        if tid in existing:
+            reason[tid] = "すでにある id と重なっています（取り込むと上書きになる）"
+        elif unknown:
+            reason[tid] = f"ないタスクに依存しています: {', '.join(unknown)}"
+        elif tid in looped:
+            reason[tid] = "依存が輪になっています"
+        elif not all(isinstance(a, str) and a.strip() for a in t["acceptance"]):
+            reason[tid] = "受け入れ条件に空のものがあります"
+        elif extra and tid in extra:
+            reason[tid] = f"レビュー役: {extra[tid]}"
+
+    def spread() -> None:   # 保留に依存するものも保留
+        changed = True
+        while changed:
+            changed = False
+            for tid, ds in deps.items():
+                if tid not in reason:
+                    held = [d for d in ds if d in reason]
+                    if held:
+                        reason[tid] = f"先に必要な {', '.join(held)} が保留"
+                        changed = True
+    spread()
+    ok = [t for t in tasks if str(t["id"]) not in reason]
+    if len(ok) > max_tasks:   # 上限を超えた分は、優先度の低い方から保留へ（捨てない）
+        order = sorted(ok, key=lambda t: (int(t.get("priority", 100)), ids.index(str(t["id"]))))
+        for t in order[max_tasks:]:
+            reason[str(t["id"])] = f"1つの仕様から取り込むのは {max_tasks} 件まで（優先度の低い方から保留）"
+        spread()
+        ok = [t for t in tasks if str(t["id"]) not in reason]
+    held = [(t, reason[str(t["id"])]) for t in tasks if str(t["id"]) in reason]
+    return ok, held
+
+
+# ---- 保留（おまかせで止めた分。積み上げて、あとで人が見る）---------------------------
+def held_path(cfg: Config) -> Path:
+    return cfg.state_dir / "held-tasks.jsonl"
+
+
+def list_held(cfg: Config) -> list[dict]:
+    path = held_path(cfg)
+    if not path.exists():
+        return []
+    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+
+def _write_held(cfg: Config, items: list[dict]) -> None:
+    path = held_path(cfg)
+    if items:
+        path.write_text("".join(json.dumps(i, ensure_ascii=False) + "\n" for i in items), encoding="utf-8")
+    elif path.exists():
+        path.unlink()
+
+
+def hold(cfg: Config, held: list[tuple[dict, str]], source: str) -> None:
+    """保留に積む（同じ id があれば新しい方に置き換える）。"""
+    if not held:
+        return
+    new_ids = {str(t["id"]) for t, _ in held}
+    items = [i for i in list_held(cfg) if str(i["id"]) not in new_ids]
+    at = time.strftime("%Y-%m-%d %H:%M")
+    items += [{**{k: v for k, v in t.items() if not k.startswith("_")},
+               "_held": {"reason": why, "at": at, "source": source}} for t, why in held]
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    _write_held(cfg, items)
+
+
+def _pick(cfg: Config, ids: list[str]) -> tuple[list[dict], list[dict]]:
+    items = list_held(cfg)
+    want = set(ids)
+    missing = want - {str(i["id"]) for i in items}
+    if missing:
+        raise LookupError(f"保留にありません: {', '.join(sorted(missing))}")
+    return [i for i in items if str(i["id"]) in want], [i for i in items if str(i["id"]) not in want]
+
+
+def release_held(cfg: Config, queue: Queue, ids: list[str]) -> int:
+    """保留から「待ち」に入れる（人が見て決めた分）。依存先がまだ保留なら、一緒に選ぶよう返す。"""
+    chosen, rest = _pick(cfg, ids)
+    tasks = [{k: v for k, v in i.items() if not k.startswith("_")} for i in chosen]
+    still = {str(i["id"]) for i in rest}
+    waiting = sorted({d for t in tasks for d in t.get("depends_on") or [] if str(d) in still})
+    if waiting:
+        raise ValueError(f"先に必要なタスクがまだ保留です: {', '.join(waiting)}（一緒に選んでください）")
+    problems = [p for p in check_plan(tasks, queue, max(len(tasks), 1)) if "重なって" not in p]
+    if problems:
+        raise ValueError(" / ".join(problems))
+    tmp = cfg.state_dir / f"released-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+    tmp.write_text("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in tasks), encoding="utf-8")
+    n = queue.import_jsonl(tmp)
+    _write_held(cfg, rest)
+    return n
+
+
+def discard_held(cfg: Config, ids: list[str]) -> int:
+    """保留から下げる（消さずに held-discarded-<日時>.jsonl に回す）。"""
+    chosen, rest = _pick(cfg, ids)
+    out = cfg.state_dir / f"held-discarded-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+    with out.open("a", encoding="utf-8") as f:
+        f.writelines(json.dumps(i, ensure_ascii=False) + "\n" for i in chosen)
+    _write_held(cfg, rest)
+    return len(chosen)
+
+
 def proposed_path(cfg: Config) -> Path:
     return cfg.state_dir / "proposed-tasks.jsonl"
 

@@ -31,6 +31,14 @@ if role == "planner":
         print(json.dumps({"id": f"T-{n + i:03d}", "title": f"計画 {i}", "description": "d",
                           "acceptance": ["a"], "paths": ["src/*"], "depends_on": deps, "epic": "e", "priority": 10}))
     sys.exit(0)
+if role == "triage":   # タスク案の仕分け: 既定は全部通す。triage_hold なら2件目を人に回す
+    import re
+    found = re.findall(r'"id": "(T-\d+)"', prompt.split("# タスク案")[-1])
+    for i, tid in enumerate(dict.fromkeys(found)):
+        hold = scenario == "triage_hold" and i == 1
+        print(json.dumps({"id": tid, "hold": hold, **({"reason": "1: 外部サービスの鍵が要る"} if hold else {})},
+                         ensure_ascii=False))
+    sys.exit(0)
 if role == "reviewer":
     if scenario == "review_flaky":   # 1回目だけ、何も返さずに落ちる（レビュー役の一時的な不調）
         seen = pathlib.Path(os.environ["FAKE_PROMPT_LOG"]).read_text().count(f"=== reviewer {task} {attempt}\n")

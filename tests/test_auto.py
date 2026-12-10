@@ -71,29 +71,56 @@ def test_idea_goes_all_the_way_without_approval(api):
     assert api.projects()["projects"][0]["ideas_new"] == 1
 
 
-def test_bad_plan_is_not_imported_and_waits_for_a_human(api):
+def test_bad_task_is_held_and_the_rest_goes_on(api):
+    """9割は通し、引っかかった分だけ保留に積む（全部は止めない）。"""
     api, repo, scenario, _ = api
-    scenario.write_text(json.dumps({"-": "plan_bad_dep"}))   # ないタスク（T-999）に依存する案
-    r = api.spec_draft("demo", IDEA)
-    job = wait(api)
-    assert job.proc.returncode == 3 and "T-999" in job.info()["tail"]
-    assert job.info()["phase"] == "import"
-    assert api.project("demo").queue().all() == []          # 取り込んでいない
-    prop = api.proposed("demo")
-    assert len(prop["tasks"]) == 2                           # 案は残っていて、人が直せる
-    assert (repo / "specs" / f"{r['slug']}.md").is_file()
-    # 承認待ちが残っている間は、次のおまかせを始めない（上書きして失わせない）
-    with pytest.raises(ValueError, match="承認待ち"):
-        api.spec_draft("demo", IDEA)
-    with pytest.raises(ValueError, match="承認待ち"):
-        api.idea_build("demo", api.ideas("demo")["ideas"][0]["id"])
-    assert api.ideas("demo")["ideas"][0]["status"] == "new"  # 始められなかった案は、新しいまま
-    # 捨てれば（消さずに控えに回る）、また始められる
-    api.discard_proposed("demo")
-    assert list((repo / ".hootl").glob("discarded-*.jsonl"))
-    scenario.write_text("{}")
+    scenario.write_text(json.dumps({"-": "plan_bad_dep"}))   # 2件目が、ないタスク（T-999）に依存する
     api.spec_draft("demo", IDEA)
-    assert wait(api).proc.returncode == 0
+    job = wait(api)
+    assert job.proc.returncode == 0, job.info()["tail"]
+    assert job.info()["phase"] == "run"                     # 止まらずに最後まで
+    st = {t.id: t.status for t in api.project("demo").queue().all()}
+    assert st == {"T-001": "done"}                            # 通った1件だけ取り込まれて、作られた
+    held = api.proposed("demo")["held"]
+    assert [h["id"] for h in held] == ["T-002"] and "T-999" in held[0]["_held"]["reason"]
+    assert api.proposed("demo")["text"] == ""                 # 承認待ちは残らない → 次のおまかせも始められる
+    assert api.projects()["projects"][0]["held"] == 1
+    # 保留は積み上がる。人が見て捨てれば（控えに回る）消える
+    assert api.discard_held("demo", ["T-002"])["discarded"] == 1
+    assert api.proposed("demo")["held"] == []
+    assert list((repo / ".hootl").glob("held-discarded-*.jsonl"))
+
+
+def test_reviewer_triage_holds_what_a_human_should_see(api):
+    api, repo, scenario, prompt_log = api
+    scenario.write_text(json.dumps({"-": "triage_hold"}))     # レビュー役が2件目を人に回す
+    api.spec_draft("demo", IDEA)
+    job = wait(api)
+    assert job.proc.returncode == 0, job.info()["tail"]
+    assert {t.id for t in api.project("demo").queue().all()} == {"T-001"}
+    held = api.proposed("demo")["held"]
+    assert held[0]["id"] == "T-002" and held[0]["_held"]["reason"].startswith("レビュー役: 1: 外部サービス")
+    assert "=== triage -" in prompt_log.read_text() and "計画 1" in prompt_log.read_text().split("=== triage -")[1]
+    # 人が見て通すと「待ち」に入る
+    assert api.release_held("demo", ["T-002"])["imported"] == 1
+    assert {t.id: t.status for t in api.project("demo").queue().all()}["T-002"] == "todo"
+    assert api.proposed("demo")["held"] == []
+
+
+def test_everything_held_stops_before_running(api):
+    api, repo, scenario, _ = api
+    toml = repo / "hootl.toml"
+    toml.write_text(toml.read_text() + "\n[auto]\nmax_tasks = 0\n")   # 上限 0: 全部が保留
+    api.spec_draft("demo", IDEA)
+    job = wait(api)
+    assert job.proc.returncode == 3 and job.info()["phase"] == "import"
+    assert "すべて保留" in job.info()["tail"]
+    assert api.project("demo").queue().all() == []
+    assert len(api.proposed("demo")["held"]) == 2
+    # 依存先が保留のままのものだけ選ぶと、一緒に選ぶよう言われる
+    held = api.proposed("demo")["held"]
+    assert all("件まで" in h["_held"]["reason"] for h in held)
+    assert api.release_held("demo", [h["id"] for h in held])["imported"] == 2
 
 
 def test_spec_that_is_not_a_spec_stops_before_freezing(api):
@@ -163,6 +190,29 @@ def test_check_plan():
     assert "輪" in " ".join(specs.check_plan([t("T-002", ["T-002"])], Q(), 20))
     assert "件まで" in specs.check_plan([t(f"T-{i:03d}") for i in range(2, 6)], Q(), 3)[0]
     assert "空" in specs.check_plan([t("T-002", acc=("",))], Q(), 20)[0]
+
+
+def test_triage_plan_holds_one_by_one():
+    class Q:
+        def all(self):
+            return [type("T", (), {"id": "T-001"})()]
+
+    def t(tid, deps=(), prio=10, acc=("a",)):
+        return {"id": tid, "title": "t", "description": "d", "acceptance": list(acc), "paths": ["x"],
+                "depends_on": list(deps), "priority": prio}
+    tasks = [t("T-002"), t("T-003", ["T-404"]), t("T-004", ["T-003"]), t("T-005", ["T-002"]),
+             t("T-006", ["T-007"]), t("T-007", ["T-006"]), t("T-008", acc=("",))]
+    ok, held = specs.triage_plan(tasks, Q(), 20)
+    assert [x["id"] for x in ok] == ["T-002", "T-005"]
+    why = {x["id"]: r for x, r in held}
+    assert "T-404" in why["T-003"] and "T-003 が保留" in why["T-004"]
+    assert "輪" in why["T-006"] and "輪" in why["T-007"] and "空" in why["T-008"]
+    # レビュー役の指摘と、件数の上限（優先度の低い方から）
+    ok, held = specs.triage_plan([t("T-002", prio=5), t("T-003", prio=50), t("T-004", prio=1)], Q(), 1,
+                                 {"T-004": "2: データを消す"})
+    assert [x["id"] for x in ok] == ["T-002"]
+    why = {x["id"]: r for x, r in held}
+    assert why["T-004"] == "レビュー役: 2: データを消す" and "件まで" in why["T-003"]
 
 
 # ---- ネタ帳 -------------------------------------------------------------------------
